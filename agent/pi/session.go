@@ -1,7 +1,6 @@
 package pi
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -252,9 +251,6 @@ func (s *piSession) readLoopRPC(stdout io.ReadCloser) {
 	defer s.wg.Done()
 	defer func() { _ = stdout.Close() }()
 
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
-
 	// rpcReady is closed exactly once, after handleEvent stores the session
 	// id from the get_state probe that startRPC wrote. We cannot use the
 	// first line as the trigger: the first line is usually an
@@ -265,16 +261,11 @@ func (s *piSession) readLoopRPC(stdout io.ReadCloser) {
 	// be loaded — that's the same invariant the previous fix (which used
 	// the first line) tried to establish, just bound to the right event.
 	stateFetched := false
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			continue
-		}
-
+	err := core.ReadLineLoop(stdout, func(line []byte) error {
 		var raw map[string]any
-		if err := json.Unmarshal([]byte(line), &raw); err != nil {
-			slog.Debug("piSession: non-JSON line", "line", truncStr(line, 100))
-			continue
+		if uerr := json.Unmarshal(line, &raw); uerr != nil {
+			slog.Debug("piSession: non-JSON line", "line", truncStr(string(line), 100))
+			return nil
 		}
 
 		s.handleEvent(raw)
@@ -283,14 +274,15 @@ func (s *piSession) readLoopRPC(stdout io.ReadCloser) {
 			stateFetched = true
 			close(s.rpcReady)
 		}
-	}
+		return nil
+	})
 
 	// Process exited — reap the child and signal the engine.
 	// killRPC (now with Wait()) ensures the zombie is collected.
 	s.killRPC()
 
-	if err := scanner.Err(); err != nil {
-		slog.Error("piSession: scanner error", "error", err)
+	if err != nil {
+		slog.Error("piSession: readLoop error", "error", err)
 		evt := core.Event{Type: core.EventError, Error: fmt.Errorf("read stdout: %w", err)}
 		select {
 		case s.events <- evt:
@@ -396,19 +388,16 @@ func (s *piSession) sendJSON(prompt string) error {
 	}
 
 	// Read events from process output
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" {
-			continue
-		}
+	if err := core.ReadLineLoop(stdout, func(line []byte) error {
 		var raw map[string]any
-		if err := json.Unmarshal([]byte(line), &raw); err != nil {
-			slog.Debug("piSession: non-JSON line", "line", truncStr(line, 100))
-			continue
+		if uerr := json.Unmarshal(line, &raw); uerr != nil {
+			slog.Debug("piSession: non-JSON line", "line", truncStr(string(line), 100))
+			return nil
 		}
 		s.handleEvent(raw)
+		return nil
+	}); err != nil {
+		slog.Error("piSession: readLoop error", "error", err)
 	}
 
 	err = cmd.Wait()
