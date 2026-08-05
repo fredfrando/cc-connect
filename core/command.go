@@ -17,6 +17,7 @@ type CustomCommand struct {
 	Prompt      string // template with {{1}}, {{2}}, {{2*}}, {{args}} placeholders
 	Exec        string // shell command to execute (mutually exclusive with Prompt)
 	WorkDir     string // optional: working directory for exec command
+	RawOutput   bool   // exec: send stdout verbatim instead of the ✅ code-fenced wrapper
 	Source      string // "config" or "agent" (for display)
 }
 
@@ -44,6 +45,15 @@ func (r *CommandRegistry) Add(name, description, prompt, exec, workDir, source s
 		Exec:        exec,
 		WorkDir:     workDir,
 		Source:      source,
+	}
+}
+
+// SetRawOutput toggles the raw-output flag on a registered command.
+func (r *CommandRegistry) SetRawOutput(name string, raw bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c, ok := r.commands[strings.ToLower(name)]; ok {
+		c.RawOutput = raw
 	}
 }
 

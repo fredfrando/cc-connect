@@ -1098,9 +1098,14 @@ func (e *Engine) GetSessions() *SessionManager {
 	return e.sessions
 }
 
-// AddCommand registers a custom slash command.
+// AddCommand registers a custom command.
 func (e *Engine) AddCommand(name, description, prompt, exec, workDir, source string) {
 	e.commands.Add(name, description, prompt, exec, workDir, source)
+}
+
+// SetCommandRawOutput toggles the raw-output flag on a registered command.
+func (e *Engine) SetCommandRawOutput(name string, raw bool) {
+	e.commands.SetRawOutput(name, raw)
 }
 
 // ClearCommands removes all commands from the given source.
@@ -6905,7 +6910,7 @@ func (e *Engine) cmdList(p Platform, msg *Message, args []string) {
 				}
 			}
 			sb.WriteString(fmt.Sprintf("%s **%d.** %s · **%d** msgs · %s\n",
-				marker, i+1, displayName, s.MessageCount, s.ModifiedAt.Format("01-02 15:04")))
+				marker, i+1, displayName, s.MessageCount, s.ModifiedAt.Local().Format("01-02 15:04")))
 		}
 		if totalPages > 1 {
 			sb.WriteString(fmt.Sprintf(e.i18n.T(MsgListPageHint), page, totalPages))
@@ -7704,7 +7709,7 @@ func defaultShellFlag() string {
 // Strategy: start the command, wait 500ms. If it finishes within that window,
 // just send the result directly (no intermediate messages). If it's still running,
 // send a progress message and keep updating until completion.
-func (e *Engine) runShellWithProgress(p Platform, replyCtx any, command string, workDir string, timeout time.Duration, maxOutput int) error {
+func (e *Engine) runShellWithProgress(p Platform, replyCtx any, command string, workDir string, timeout time.Duration, maxOutput int, rawOutput bool) error {
 	cmdLabel := truncateStr(command, 60)
 
 	ctx, cancel := context.WithTimeout(e.ctx, timeout)
@@ -7762,7 +7767,7 @@ func (e *Engine) runShellWithProgress(p Platform, replyCtx any, command string, 
 	select {
 	case <-doneCh:
 		// Command finished within the quick window — send result directly
-		return e.finishShellCmd(p, replyCtx, cmd, &mu, &buf, cmdLabel, maxOutput, false, cmdWaitErr)
+		return e.finishShellCmd(p, replyCtx, cmd, &mu, &buf, cmdLabel, maxOutput, false, cmdWaitErr, rawOutput)
 	case <-ctx.Done():
 		// Timeout before even the quick window elapsed (very short timeout)
 		killAndWait(cmd, doneCh)
@@ -7824,7 +7829,7 @@ func (e *Engine) runShellWithProgress(p Platform, replyCtx any, command string, 
 	select {
 	case <-doneCh:
 		close(updateDone)
-		return e.finishShellCmd(p, replyCtx, cmd, &mu, &buf, cmdLabel, maxOutput, useUpdate, previewHandle, cmdWaitErr)
+		return e.finishShellCmd(p, replyCtx, cmd, &mu, &buf, cmdLabel, maxOutput, useUpdate, previewHandle, cmdWaitErr, rawOutput)
 	case <-ctx.Done():
 		close(updateDone)
 		killAndWait(cmd, doneCh)
@@ -7854,10 +7859,14 @@ func truncateRunes(s string, max int) string {
 
 func (e *Engine) finishShellCmd(p Platform, replyCtx any, cmd *exec.Cmd, mu *sync.Mutex, buf *bytes.Buffer, cmdLabel string, maxOutput int, opts ...any) error {
 	var waitErr error
-	// Extract waitErr from opts if provided as the last error argument.
+	var rawOutput bool
+	// Extract typed opts: trailing error, then rawOutput bool.
 	for _, o := range opts {
-		if err, ok := o.(error); ok {
-			waitErr = err
+		switch v := o.(type) {
+		case error:
+			waitErr = v
+		case bool:
+			rawOutput = v
 		}
 	}
 
@@ -7876,7 +7885,13 @@ func (e *Engine) finishShellCmd(p Platform, replyCtx any, cmd *exec.Cmd, mu *syn
 
 	var finalMsg string
 	if exitOK {
-		finalMsg = fmt.Sprintf("✅ `%s`\n```\n%s\n```", cmdLabel, display)
+		if rawOutput {
+			// Raw mode: send stdout verbatim (markdown-friendly scripts
+			// like omp-projects render their own formatting).
+			finalMsg = display
+		} else {
+			finalMsg = fmt.Sprintf("✅ `%s`\n```\n%s\n```", cmdLabel, display)
+		}
 	} else {
 		// Prefer the wait error message when we have no captured output,
 		// since it often contains the actual failure reason.
@@ -7968,7 +7983,7 @@ func (e *Engine) cmdShell(p Platform, msg *Message, raw string) {
 		workDir, _ = os.Getwd()
 	}
 
-	go func() { _ = e.runShellWithProgress(p, msg.ReplyCtx, shellCmd, workDir, timeout, 4000) }()
+	go func() { _ = e.runShellWithProgress(p, msg.ReplyCtx, shellCmd, workDir, timeout, 4000, false) }()
 }
 
 func (e *Engine) cmdDiff(p Platform, msg *Message, raw string) {
@@ -9026,9 +9041,9 @@ func (e *Engine) cmdHistory(p Platform, msg *Message, args []string) {
 
 	entries := s.GetHistory(n)
 	agentSID := s.GetAgentSessionID()
-	if len(entries) == 0 && agentSID != "" {
+	if agentSID != "" {
 		if hp, ok := agent.(HistoryProvider); ok {
-			if agentEntries, err := hp.GetSessionHistory(e.ctx, agentSID, n); err == nil {
+			if agentEntries, err := hp.GetSessionHistory(e.ctx, agentSID, n); err == nil && len(agentEntries) > 0 {
 				entries = agentEntries
 			}
 		}
@@ -12416,7 +12431,7 @@ func (e *Engine) renderDeleteModeSelectCard(sessionKey string, sessions *Session
 			btnType = "primary"
 		}
 		cb.ListItemBtn(
-			e.i18n.Tf(MsgListItem, marker, i+1, e.deleteSessionDisplayName(sessions, &s), s.MessageCount, s.ModifiedAt.Format("01-02 15:04")),
+			e.i18n.Tf(MsgListItem, marker, i+1, e.deleteSessionDisplayName(sessions, &s), s.MessageCount, s.ModifiedAt.Local().Format("01-02 15:04")),
 			btnText,
 			btnType,
 			action,
@@ -12985,7 +13000,7 @@ func (e *Engine) renderListCard(sessionKey string, page int) (*Card, error) {
 			btnType = "primary"
 		}
 		cb.ListItemBtn(
-			e.i18n.Tf(MsgListItem, marker, i+1, displayName, s.MessageCount, s.ModifiedAt.Format("01-02 15:04")),
+			e.i18n.Tf(MsgListItem, marker, i+1, displayName, s.MessageCount, s.ModifiedAt.Local().Format("01-02 15:04")),
 			fmt.Sprintf("#%d", i+1),
 			btnType,
 			fmt.Sprintf("act:/switch %d", i+1),
@@ -13151,9 +13166,9 @@ func (e *Engine) renderHistoryCard(sessionKey string) *Card {
 	entries := s.GetHistory(10)
 
 	agentSID := s.GetAgentSessionID()
-	if len(entries) == 0 && agentSID != "" {
+	if agentSID != "" {
 		if hp, ok := agent.(HistoryProvider); ok {
-			if agentEntries, err := hp.GetSessionHistory(e.ctx, agentSID, 10); err == nil {
+			if agentEntries, err := hp.GetSessionHistory(e.ctx, agentSID, 10); err == nil && len(agentEntries) > 0 {
 				entries = agentEntries
 			}
 		}
@@ -14490,7 +14505,7 @@ func (e *Engine) executeShellCommand(p Platform, msg *Message, cmd *CustomComman
 		workDir, _ = os.Getwd()
 	}
 
-	_ = e.runShellWithProgress(p, msg.ReplyCtx, execCmd, workDir, 60*time.Second, 4000)
+	_ = e.runShellWithProgress(p, msg.ReplyCtx, execCmd, workDir, 60*time.Second, 4000, cmd.RawOutput)
 }
 
 func (e *Engine) cmdCommands(p Platform, msg *Message, args []string) {

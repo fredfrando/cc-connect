@@ -58,6 +58,88 @@ type stubPlatformEngine struct {
 	mu   sync.Mutex
 }
 
+type stubAgentWithHistory struct {
+	stubAgent
+	entries []HistoryEntry
+}
+
+func (a *stubAgentWithHistory) GetSessionHistory(_ context.Context, _ string, _ int) ([]HistoryEntry, error) {
+	return a.entries, nil
+}
+
+func cardMarkdownText(t *testing.T, c *Card) string {
+	t.Helper()
+	var sb strings.Builder
+	for _, el := range c.Elements {
+		if md, ok := el.(CardMarkdown); ok {
+			sb.WriteString(md.Content)
+		}
+	}
+	return sb.String()
+}
+
+func TestCmdHistory_PrefersProviderHistoryWhenBound(t *testing.T) {
+	now := time.Now()
+	hist := &stubAgentWithHistory{entries: []HistoryEntry{
+		{Role: "user", Content: "file-history-1", Timestamp: now.Add(-2 * time.Hour)},
+		{Role: "assistant", Content: "file-history-2", Timestamp: now.Add(-time.Hour)},
+	}}
+	p := &stubPlatformEngine{n: "test"}
+	e := NewEngine("test", hist, []Platform{p}, "", LangEnglish)
+	s := e.sessions.GetOrCreateActive("test:u1")
+	s.SetAgentSessionID("agent-123", "stub")
+	s.AddHistory("user", "in-memory-only")
+
+	e.cmdHistory(p, &Message{SessionKey: "test:u1", UserID: "u1", ReplyCtx: "ctx"}, nil)
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.sent) != 1 {
+		t.Fatalf("expected 1 reply, got %d", len(p.sent))
+	}
+	if !strings.Contains(p.sent[0], "file-history-1") {
+		t.Fatalf("expected provider history rendered, got: %q", p.sent[0])
+	}
+	if strings.Contains(p.sent[0], "in-memory-only") {
+		t.Fatalf("expected provider history to win over in-memory, got: %q", p.sent[0])
+	}
+}
+
+func TestCmdHistory_FallsBackToMemoryWhenProviderEmpty(t *testing.T) {
+	hist := &stubAgentWithHistory{entries: nil}
+	p := &stubPlatformEngine{n: "test"}
+	e := NewEngine("test", hist, []Platform{p}, "", LangEnglish)
+	s := e.sessions.GetOrCreateActive("test:u1")
+	s.SetAgentSessionID("agent-123", "stub")
+	s.AddHistory("user", "in-memory-only")
+
+	e.cmdHistory(p, &Message{SessionKey: "test:u1", UserID: "u1", ReplyCtx: "ctx"}, nil)
+
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.sent) != 1 || !strings.Contains(p.sent[0], "in-memory-only") {
+		t.Fatalf("expected in-memory history rendered when provider empty, got: %q", p.sent)
+	}
+}
+
+func TestRenderHistoryCard_PrefersProviderHistoryWhenBound(t *testing.T) {
+	hist := &stubAgentWithHistory{entries: []HistoryEntry{
+		{Role: "user", Content: "file-history-1", Timestamp: time.Now()},
+	}}
+	e := NewEngine("test", hist, []Platform{&stubPlatformEngine{n: "test"}}, "", LangEnglish)
+	s := e.sessions.GetOrCreateActive("test:u1")
+	s.SetAgentSessionID("agent-123", "stub")
+	s.AddHistory("user", "in-memory-only")
+
+	got := cardMarkdownText(t, e.renderHistoryCard("test:u1"))
+	if !strings.Contains(got, "file-history-1") {
+		t.Fatalf("expected provider history in card, got: %q", got)
+	}
+	if strings.Contains(got, "in-memory-only") {
+		t.Fatalf("expected provider history to win over in-memory in card, got: %q", got)
+	}
+}
+
 func (p *stubPlatformEngine) Name() string               { return p.n }
 func (p *stubPlatformEngine) Start(MessageHandler) error { return nil }
 func (p *stubPlatformEngine) Reply(_ context.Context, _ any, content string) error {
@@ -2701,6 +2783,32 @@ func TestEngine_AdminFrom_AdminCanRunShell(t *testing.T) {
 		if strings.Contains(s, "admin") {
 			t.Errorf("admin user should not be blocked, got: %s", s)
 		}
+	}
+}
+
+func TestEngine_RawOutputExecCommand(t *testing.T) {
+	e := newTestEngine()
+	e.SetAdminFrom("u1")
+	e.commands.Add("proj", "", "", "echo RAW-MARKDOWN", "", "config")
+	e.SetCommandRawOutput("proj", true)
+	p := &stubPlatformEngine{n: "test"}
+
+	msg := &Message{SessionKey: "test:u1", UserID: "u1", ReplyCtx: "ctx"}
+	e.handleCommand(p, msg, "/proj")
+
+	// Exec runs async; wait for it to complete.
+	time.Sleep(500 * time.Millisecond)
+
+	sent := p.getSent()
+	if len(sent) == 0 {
+		t.Fatal("expected a reply")
+	}
+	got := sent[len(sent)-1]
+	if !strings.Contains(got, "RAW-MARKDOWN") {
+		t.Fatalf("expected raw output, got: %q", got)
+	}
+	if strings.Contains(got, "```") || strings.Contains(got, "✅") {
+		t.Fatalf("raw output must not be code-fenced or prefixed, got: %q", got)
 	}
 }
 
@@ -11223,7 +11331,7 @@ func TestRunShellWithProgress_BasicOutput(t *testing.T) {
 	p := &stubPlatformEngine{n: "test"}
 	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
 
-	err := e.runShellWithProgress(p, "ctx", "echo hello", t.TempDir(), 5*time.Second, 4000)
+	err := e.runShellWithProgress(p, "ctx", "echo hello", t.TempDir(), 5*time.Second, 4000, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -11252,7 +11360,7 @@ func TestRunShellWithProgress_FailedCommand(t *testing.T) {
 	p := &stubPlatformEngine{n: "test"}
 	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
 
-	err := e.runShellWithProgress(p, "ctx", "exit 42", t.TempDir(), 5*time.Second, 4000)
+	err := e.runShellWithProgress(p, "ctx", "exit 42", t.TempDir(), 5*time.Second, 4000, false)
 	if err == nil {
 		t.Fatal("expected error for non-zero exit")
 	}
@@ -11281,7 +11389,7 @@ func TestRunShellWithProgress_Timeout(t *testing.T) {
 	p := &stubPlatformEngine{n: "test"}
 	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
 
-	err := e.runShellWithProgress(p, "ctx", "sleep 30", t.TempDir(), 200*time.Millisecond, 4000)
+	err := e.runShellWithProgress(p, "ctx", "sleep 30", t.TempDir(), 200*time.Millisecond, 4000, false)
 	if err == nil {
 		t.Fatal("expected timeout error")
 	}
@@ -11314,7 +11422,7 @@ func TestRunShellWithProgress_EmptyOutput(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		cmd = `cmd /c "exit /b 0"`
 	}
-	err := e.runShellWithProgress(p, "ctx", cmd, t.TempDir(), 5*time.Second, 4000)
+	err := e.runShellWithProgress(p, "ctx", cmd, t.TempDir(), 5*time.Second, 4000, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -11344,7 +11452,7 @@ func TestRunShellWithProgress_StderrOutput(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		cmd = `cmd /c "echo err >&2"`
 	}
-	err := e.runShellWithProgress(p, "ctx", cmd, t.TempDir(), 5*time.Second, 4000)
+	err := e.runShellWithProgress(p, "ctx", cmd, t.TempDir(), 5*time.Second, 4000, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -11380,7 +11488,7 @@ func TestRunShellWithProgress_LongOutputTruncated(t *testing.T) {
 		cmd = `Write-Host ('x' * 5000)`
 		timeout = 15 * time.Second
 	}
-	err := e.runShellWithProgress(p, "ctx", cmd, t.TempDir(), timeout, 100)
+	err := e.runShellWithProgress(p, "ctx", cmd, t.TempDir(), timeout, 100, false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -11410,7 +11518,7 @@ func TestRunShellWithProgress_NonexistentCommand(t *testing.T) {
 	p := &stubPlatformEngine{n: "test"}
 	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
 
-	err := e.runShellWithProgress(p, "ctx", "nonexistent_command_xyz_12345", t.TempDir(), 5*time.Second, 4000)
+	err := e.runShellWithProgress(p, "ctx", "nonexistent_command_xyz_12345", t.TempDir(), 5*time.Second, 4000, false)
 	if err == nil {
 		t.Fatal("expected error for nonexistent command")
 	}

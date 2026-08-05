@@ -146,3 +146,67 @@ func readSessionHistory(path string, limit int) ([]core.HistoryEntry, error) {
 	}
 	return all, nil
 }
+
+// sessionTitle returns a display title for a session: the title record's
+// title if present, else the first user text message (same convention as
+// the omp-projects script). Empty when neither exists. Used to fill
+// summary for /ls entries whose session/list metadata carries no title.
+func sessionTitle(root, sessionID string) string {
+	path := findSessionFileRec(root, sessionID)
+	if path == "" {
+		return ""
+	}
+	return readSessionTitle(path)
+}
+
+func readSessionTitle(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1*1024*1024)
+	for scanner.Scan() {
+		var rec struct {
+			Type    string `json:"type"`
+			Title   string `json:"title"`
+			Message *struct {
+				Role    string `json:"role"`
+				Content []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"message"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &rec); err != nil {
+			continue
+		}
+		if rec.Type == "title" {
+			if t := strings.TrimSpace(rec.Title); t != "" {
+				return truncateForSummary(t)
+			}
+		}
+		if rec.Type == "message" && rec.Message != nil && rec.Message.Role == "user" {
+			for _, b := range rec.Message.Content {
+				if b.Type == "text" {
+					if t := strings.TrimSpace(b.Text); t != "" {
+						return truncateForSummary(t)
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// truncateForSummary bounds a session summary to 200 runes so oversized
+// first messages don't bloat /ls metadata.
+func truncateForSummary(s string) string {
+	r := []rune(s)
+	if len(r) <= 200 {
+		return s
+	}
+	return string(r[:200])
+}

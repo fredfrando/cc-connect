@@ -57,10 +57,19 @@ type acpSessionListResult struct {
 }
 
 type acpSessionListEntry struct {
-	SessionID string `json:"sessionId"`
-	Cwd       string `json:"cwd"`
-	Title     string `json:"title,omitempty"`
-	UpdatedAt string `json:"updatedAt,omitempty"`
+	SessionID string           `json:"sessionId"`
+	Cwd       string           `json:"cwd"`
+	Title     string           `json:"title,omitempty"`
+	UpdatedAt string           `json:"updatedAt,omitempty"`
+	Meta      acpSessionMeta   `json:"_meta,omitempty"`
+}
+
+// acpSessionMeta mirrors omp's per-session `_meta` block (verified live
+// against omp v17.1.3: messageCount exactly matches the JSONL message
+// records in the session file).
+type acpSessionMeta struct {
+	MessageCount int `json:"messageCount"`
+	Size         int `json:"size"`
 }
 
 // probeSpawn launches `<cmd> <args...>`, sets up a JSON-RPC transport
@@ -225,6 +234,18 @@ func (a *Agent) ListSessions(ctx context.Context) ([]core.AgentSessionInfo, erro
 		return nil, nil
 	}
 	out := convertSessionList(entries, absWorkDir)
+	// omp's session/list carries no title, so fill summaries from the
+	// JSONL store (title record, else first user message) for entries
+	// that would otherwise render as "(empty)".
+	if root := sessionStoreRoot(); root != "" {
+		for i := range out {
+			if strings.TrimSpace(out[i].Summary) == "" {
+				if t := sessionTitle(root, out[i].ID); t != "" {
+					out[i].Summary = t
+				}
+			}
+		}
+	}
 	slog.Info("acp: session/list completed",
 		"total_entries", len(entries),
 		"matching_cwd", len(out),
@@ -246,8 +267,9 @@ func convertSessionList(entries []acpSessionListEntry, cwdFilter string) []core.
 			continue
 		}
 		info := core.AgentSessionInfo{
-			ID:      e.SessionID,
-			Summary: strings.TrimSpace(e.Title),
+			ID:           e.SessionID,
+			Summary:      strings.TrimSpace(e.Title),
+			MessageCount: e.Meta.MessageCount,
 		}
 		if t, err := time.Parse(time.RFC3339, e.UpdatedAt); err == nil {
 			info.ModifiedAt = t

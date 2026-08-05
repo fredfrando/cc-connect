@@ -599,6 +599,11 @@ level = "info" # debug, info, warn, error
 
 # Exec commands - execute shell commands directly
 # Exec 命令 — 直接执行 shell 命令
+#
+# raw_output = true sends the command's stdout verbatim (no ✅ prefix, no
+# code fence), so scripts can render their own markdown. Default: false.
+# raw_output = true 时直接发送命令原始输出（无 ✅ 前缀、无代码块），
+# 适合输出自带 markdown 格式的脚本。默认 false。
 
 # [[commands]]
 # name = "push"
