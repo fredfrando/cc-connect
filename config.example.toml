@@ -2007,6 +2007,26 @@ app_secret = "your-feishu-app-secret"
 # display_name = "Copilot ACP"
 # # cmd = "/absolute/path/to/copilot"   # if not on PATH (see COPILOT_CLI_PATH in GitHub docs)
 
+# --- Example: oh-my-pi (omp) ---
+# Docs: https://github.com/oh-my-pi/pi-coding-agent (local CLI: ~/.bun/bin/omp)
+# omp speaks ACP natively (`omp --mode acp`). This is the recommended way
+# to drive omp: resume is protocol-native (session/load) and session
+# management comes from omp's ACP capabilities.
+# [[projects]]
+# name = "omp"
+#
+# [projects.agent]
+# type = "acp"
+#
+# [projects.agent.options]
+# work_dir = "/path/to/project"
+# cmd = "omp"
+# args = ["--mode", "acp"]
+# display_name = "omp"
+# # Set PI_CODING_AGENT_DIR in [projects.agent.options] env if omp's agent
+# # dir is custom:
+# # env = ["PI_CODING_AGENT_DIR=/home/bs/.omp/agent"]
+
 # [[projects.platforms]]
 # type = "telegram"
 #
