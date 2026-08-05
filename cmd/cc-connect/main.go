@@ -530,6 +530,7 @@ func main() {
 		for _, c := range cfg.Commands {
 			engine.AddCommand(c.Name, c.Description, c.Prompt, c.Exec, c.WorkDir, "config")
 			engine.SetCommandRawOutput(c.Name, c.RawOutput)
+			engine.SetCommandType(c.Name, c.Type)
 		}
 
 		// Wire command persistence callbacks
@@ -1804,6 +1805,7 @@ func reloadConfig(configPath, projName string, engine *core.Engine) (*core.Confi
 	for _, c := range cfg.Commands {
 		engine.AddCommand(c.Name, c.Description, c.Prompt, c.Exec, c.WorkDir, "config")
 		engine.SetCommandRawOutput(c.Name, c.RawOutput)
+		engine.SetCommandType(c.Name, c.Type)
 	}
 	result.CommandsUpdated = len(cfg.Commands)
 

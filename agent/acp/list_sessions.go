@@ -235,7 +235,7 @@ func (a *Agent) ListSessions(ctx context.Context) ([]core.AgentSessionInfo, erro
 	}
 	out := convertSessionList(entries, absWorkDir)
 	// omp's session/list carries no title, so fill summaries from the
-	// JSONL store (title record, else first user message) for entries
+	// JSONL store (title record, else last user message) for entries
 	// that would otherwise render as "(empty)".
 	if root := sessionStoreRoot(); root != "" {
 		for i := range out {
@@ -270,6 +270,7 @@ func convertSessionList(entries []acpSessionListEntry, cwdFilter string) []core.
 			ID:           e.SessionID,
 			Summary:      strings.TrimSpace(e.Title),
 			MessageCount: e.Meta.MessageCount,
+			Size:         e.Meta.Size,
 		}
 		if t, err := time.Parse(time.RFC3339, e.UpdatedAt); err == nil {
 			info.ModifiedAt = t

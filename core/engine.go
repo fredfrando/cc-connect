@@ -1103,6 +1103,12 @@ func (e *Engine) AddCommand(name, description, prompt, exec, workDir, source str
 	e.commands.Add(name, description, prompt, exec, workDir, source)
 }
 
+// SetCommandType sets the type of a registered custom command
+// ("prompt", "exec", "workdir").
+func (e *Engine) SetCommandType(name, typ string) {
+	e.commands.SetType(name, typ)
+}
+
 // SetCommandRawOutput toggles the raw-output flag on a registered command.
 func (e *Engine) SetCommandRawOutput(name string, raw bool) {
 	e.commands.SetRawOutput(name, raw)
@@ -6842,6 +6848,35 @@ const listPageSize = 20
 // dirCardPageSize is the max directory history rows per card page (Feishu / other card UIs).
 const dirCardPageSize = 20
 
+// shortSessionID truncates a session id for display; the truncated form is
+// still a valid /switch prefix (id-prefix matching).
+func shortSessionID(id string) string {
+	if len(id) > 12 {
+		return id[:12]
+	}
+	return id
+}
+
+// sortSessionList orders agent sessions deterministically by ID (descending)
+// so /list numbering stays stable across calls even when the backend
+// re-orders sessions by last activity (e.g. omp session/list sorts by
+// updatedAt DESC, so activity between /list and /switch N used to shift the
+// numbers). All /list render paths and /switch resolution share it.
+func sortSessionList(sessions []AgentSessionInfo) {
+	sort.Slice(sessions, func(i, j int) bool {
+		return sessions[i].ID > sessions[j].ID
+	})
+}
+
+// contextSizeSuffix renders a session's context-size estimate (from the
+// backend's _meta.size bytes) for /list rows. Empty when unknown.
+func (e *Engine) contextSizeSuffix(size int) string {
+	if size <= 0 {
+		return ""
+	}
+	return " " + e.i18n.Tf(MsgListContextSize, (size+1023)/1024)
+}
+
 func (e *Engine) cmdList(p Platform, msg *Message, args []string) {
 	agent, sessions, _, err := e.commandContext(p, msg)
 	if err != nil {
@@ -6856,6 +6891,7 @@ func (e *Engine) cmdList(p Platform, msg *Message, args []string) {
 			return
 		}
 		agentSessions = e.applySessionFilter(agentSessions, sessions)
+		sortSessionList(agentSessions)
 		if len(agentSessions) == 0 {
 			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgListEmpty))
 			return
@@ -6909,8 +6945,8 @@ func (e *Engine) cmdList(p Platform, msg *Message, args []string) {
 					displayName = string([]rune(displayName)[:40]) + "…"
 				}
 			}
-			sb.WriteString(fmt.Sprintf("%s **%d.** %s · **%d** msgs · %s\n",
-				marker, i+1, displayName, s.MessageCount, s.ModifiedAt.Local().Format("01-02 15:04")))
+			sb.WriteString(fmt.Sprintf("%s **%d.** `%s` %s · **%d** msgs · %s%s\n",
+				marker, i+1, shortSessionID(s.ID), displayName, s.MessageCount, s.ModifiedAt.Local().Format("01-02 15:04"), e.contextSizeSuffix(s.Size)))
 		}
 		if totalPages > 1 {
 			sb.WriteString(fmt.Sprintf(e.i18n.T(MsgListPageHint), page, totalPages))
@@ -6953,6 +6989,7 @@ func (e *Engine) cmdSwitch(p Platform, msg *Message, args []string) {
 		return
 	}
 	agentSessions = e.applySessionFilter(agentSessions, sessions)
+	sortSessionList(agentSessions)
 
 	matched := e.matchSession(agentSessions, sessions, query)
 	if matched == nil {
@@ -6981,7 +7018,7 @@ func (e *Engine) cmdSwitch(p Platform, msg *Message, args []string) {
 		displayName = matched.Summary
 	}
 	e.reply(p, msg.ReplyCtx,
-		e.i18n.Tf(MsgSwitchSuccess, displayName, shortID, matched.MessageCount))
+		e.i18n.Tf(MsgSwitchSuccess, displayName, "`"+shortID+"`", matched.MessageCount))
 }
 
 // matchSession resolves a user query to an agent session. Priority:
@@ -12948,6 +12985,7 @@ func (e *Engine) renderListCard(sessionKey string, page int) (*Card, error) {
 		return nil, fmt.Errorf(e.i18n.T(MsgListError), err)
 	}
 	agentSessions = e.applySessionFilter(agentSessions, sessions)
+	sortSessionList(agentSessions)
 	if len(agentSessions) == 0 {
 		return e.simpleCard(e.i18n.Tf(MsgCardTitleSessions, agent.Name(), 0), "turquoise", e.i18n.T(MsgListEmpty)), nil
 	}
@@ -13000,7 +13038,7 @@ func (e *Engine) renderListCard(sessionKey string, page int) (*Card, error) {
 			btnType = "primary"
 		}
 		cb.ListItemBtn(
-			e.i18n.Tf(MsgListItem, marker, i+1, displayName, s.MessageCount, s.ModifiedAt.Local().Format("01-02 15:04")),
+			e.i18n.Tf(MsgListItem, marker, i+1, shortSessionID(s.ID), displayName, s.MessageCount, s.ModifiedAt.Local().Format("01-02 15:04"))+e.contextSizeSuffix(s.Size),
 			fmt.Sprintf("#%d", i+1),
 			btnType,
 			fmt.Sprintf("act:/switch %d", i+1),
@@ -14440,6 +14478,10 @@ func (e *Engine) renderHeartbeatCard() *Card {
 // ──────────────────────────────────────────────────────────────
 
 func (e *Engine) executeCustomCommand(p Platform, msg *Message, cmd *CustomCommand, args []string) {
+	if cmd.Type == "workdir" {
+		e.executeWorkdirCommand(p, msg, cmd, args)
+		return
+	}
 	if cmd.Exec != "" && !e.isAdmin(msg.UserID) {
 		e.reply(p, msg.ReplyCtx, fmt.Sprintf(e.i18n.T(MsgAdminRequired), "/"+cmd.Name))
 		return
@@ -14478,6 +14520,32 @@ func (e *Engine) executeCustomCommand(p Platform, msg *Message, cmd *CustomComma
 
 	msg.Content = prompt
 	go e.processInteractiveMessageWith(p, msg, session, agent, sessions, interactiveKey, workspaceDir, msg.SessionKey)
+}
+
+// executeWorkdirCommand switches the agent's active working directory via
+// the builtin dirApply path (same as /dir): WorkDirSwitcher + project-state
+// persistence. Target: the command's first arg if given, else the command's
+// configured work_dir.
+func (e *Engine) executeWorkdirCommand(p Platform, msg *Message, cmd *CustomCommand, args []string) {
+	agent, sessions, interactiveKey, err := e.commandContext(p, msg)
+	if err != nil {
+		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWsResolutionError, err))
+		return
+	}
+	target := strings.TrimSpace(strings.Join(args, " "))
+	if target == "" {
+		target = strings.TrimSpace(cmd.WorkDir)
+	}
+	if target == "" {
+		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgWorkdirUsage, "/"+cmd.Name))
+		return
+	}
+	errMsg, successMsg := e.dirApply(agent, sessions, interactiveKey, msg.SessionKey, []string{target})
+	if errMsg != "" {
+		e.reply(p, msg.ReplyCtx, errMsg)
+		return
+	}
+	e.reply(p, msg.ReplyCtx, successMsg)
 }
 
 // executeShellCommand runs a shell command and sends the output to the user.

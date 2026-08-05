@@ -608,8 +608,9 @@ type CommandConfig struct {
 	Description string `toml:"description"`
 	Prompt      string `toml:"prompt"`   // prompt template (mutually exclusive with Exec)
 	Exec        string `toml:"exec"`     // shell command (mutually exclusive with Prompt)
-	WorkDir     string `toml:"work_dir"` // working directory for exec commands
+	WorkDir     string `toml:"work_dir"` // working directory for exec commands / target dir for type = "workdir"
 	RawOutput   bool   `toml:"raw_output"` // exec: send stdout verbatim instead of the ✅ code-fenced wrapper
+	Type        string `toml:"type"`       // "prompt" (default), "exec", "workdir"
 }
 
 type LogConfig struct {

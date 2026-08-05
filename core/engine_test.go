@@ -6417,7 +6417,9 @@ func TestRenderListCard_MakesEveryVisibleSessionClickable(t *testing.T) {
 		t.Fatalf("switch action count = %d, want %d", got, len(sessions))
 	}
 
-	btn, ok := findCardAction(card, "act:/switch 6")
+	// Sessions sort by id descending: G,F,E,D,C,B,A → the active session
+	// (agent-session-F) is row 2.
+	btn, ok := findCardAction(card, "act:/switch 2")
 	if !ok {
 		t.Fatal("expected active session switch action to exist")
 	}
@@ -12543,7 +12545,8 @@ func TestCmdSwitch_ByIndex_SetsSession(t *testing.T) {
 	e.interactiveStates[key] = &interactiveState{agentSession: newControllableSession("old")}
 	e.interactiveMu.Unlock()
 
-	msg := &Message{SessionKey: key, Content: "/switch 2", ReplyCtx: "ctx"}
+	// Sessions sort by id descending → row 1 is sess-bbb.
+	msg := &Message{SessionKey: key, Content: "/switch 1", ReplyCtx: "ctx"}
 	e.handleCommand(p, msg, msg.Content)
 
 	sent := p.getSent()
@@ -12649,7 +12652,227 @@ func TestCmdSwitch_ByName(t *testing.T) {
 	}
 }
 
-// --- 6. /memory ---
+func TestCmdList_SortsSessionsDeterministically(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubListAgent{sessions: []AgentSessionInfo{
+		{ID: "sess-b", Summary: "Beta", MessageCount: 2},
+		{ID: "sess-c", Summary: "Gamma", MessageCount: 3},
+		{ID: "sess-a", Summary: "Alpha", MessageCount: 1},
+	}}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	msg := &Message{SessionKey: "test:user1", ReplyCtx: "ctx"}
+	e.cmdList(p, msg, nil)
+
+	sent := p.getSent()
+	if len(sent) == 0 {
+		t.Fatal("expected a /list reply")
+	}
+	out := sent[0]
+	last := -1
+	for _, id := range []string{"`sess-c`", "`sess-b`", "`sess-a`"} {
+		idx := strings.Index(out, id)
+		if idx < 0 {
+			t.Fatalf("row %s missing from /list output: %q", id, out)
+		}
+		if idx < last {
+			t.Fatalf("/list rows not sorted by id descending: %q", out)
+		}
+		last = idx
+	}
+}
+
+func TestCmdList_RowsShowBacktickedShortID(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubListAgent{sessions: []AgentSessionInfo{
+		{ID: "019fcfe3-20b8-7000-9443-b650a4a477c9", Summary: "Long id session", MessageCount: 4},
+	}}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	msg := &Message{SessionKey: "test:user1", ReplyCtx: "ctx"}
+	e.cmdList(p, msg, nil)
+
+	sent := p.getSent()
+	if len(sent) == 0 {
+		t.Fatal("expected a /list reply")
+	}
+	if !strings.Contains(sent[0], "`019fcfe3-20b`") {
+		t.Fatalf("/list row missing backticked short id, got: %q", sent[0])
+	}
+}
+
+func TestCmdSwitch_IndexMatchesSortedListOrder(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &switchableAgent{sessions: []AgentSessionInfo{
+		{ID: "sess-b", Summary: "Beta", MessageCount: 2},
+		{ID: "sess-c", Summary: "Gamma", MessageCount: 3},
+		{ID: "sess-a", Summary: "Alpha", MessageCount: 1},
+	}}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	key := "test:ch:user1"
+
+	// /list renders rows sorted by id descending: 1=sess-c, 2=sess-b, 3=sess-a.
+	listMsg := &Message{SessionKey: key, Content: "/list", ReplyCtx: "ctx"}
+	e.cmdList(p, listMsg, nil)
+	if out := p.getSent()[0]; !strings.Contains(out, "`sess-c`") {
+		t.Fatalf("expected sess-c as first /list row, got: %q", out)
+	}
+
+	// /switch 1 must resolve to the same session as the first /list row.
+	p.sent = nil
+	msg := &Message{SessionKey: key, Content: "/switch 1", ReplyCtx: "ctx"}
+	e.handleCommand(p, msg, msg.Content)
+
+	session := e.sessions.GetOrCreateActive(key)
+	if id := session.GetAgentSessionID(); id != "sess-c" {
+		t.Fatalf("/switch 1 resolved to %q, want sess-c (must match /list row 1)", id)
+	}
+	// Success reply carries the backticked short id for copyability.
+	joined := strings.Join(p.getSent(), "\n")
+	if !strings.Contains(joined, "(`sess-c`") {
+		t.Fatalf("switch success reply missing backticked id, got: %q", joined)
+	}
+}
+
+func TestRenderListCard_SortsSessionsDeterministically(t *testing.T) {
+	p := &stubPlatformEngine{n: "test"}
+	agent := &stubListAgent{sessions: []AgentSessionInfo{
+		{ID: "sess-b", Summary: "Beta", MessageCount: 2},
+		{ID: "sess-c", Summary: "Gamma", MessageCount: 3},
+		{ID: "sess-a", Summary: "Alpha", MessageCount: 1},
+	}}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	card, err := e.renderListCard("test:user1", 1)
+	if err != nil {
+		t.Fatalf("renderListCard returned error: %v", err)
+	}
+	var rows []string
+	for _, el := range card.Elements {
+		if li, ok := el.(CardListItem); ok {
+			rows = append(rows, li.Text)
+		}
+	}
+	out := strings.Join(rows, "\n")
+	last := -1
+	for _, id := range []string{"`sess-c`", "`sess-b`", "`sess-a`"} {
+		idx := strings.Index(out, id)
+		if idx < 0 {
+			t.Fatalf("row %s missing from card: %q", id, out)
+		}
+		if idx < last {
+			t.Fatalf("card rows not sorted by id descending: %q", out)
+		}
+		last = idx
+	}
+}
+
+func TestCmdList_RowsShowContextSize(t *testing.T) {
+	p := &stubPlatformEngine{n: "plain"}
+	agent := &stubListAgent{sessions: []AgentSessionInfo{
+		{ID: "sess-big", Summary: "Big", MessageCount: 2, Size: 12288},
+		{ID: "sess-tiny", Summary: "Tiny", MessageCount: 1, Size: 0},
+	}}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	msg := &Message{SessionKey: "test:user1", ReplyCtx: "ctx"}
+	e.cmdList(p, msg, nil)
+
+	sent := p.getSent()
+	if len(sent) == 0 {
+		t.Fatal("expected a /list reply")
+	}
+	out := sent[0]
+	if !strings.Contains(out, "~12KB") {
+		t.Fatalf("/list row missing context size, got: %q", out)
+	}
+	if got := strings.Count(out, "KB"); got != 1 {
+		t.Fatalf("expected exactly one size suffix, got %d in: %q", got, out)
+	}
+}
+
+func TestRenderListCard_RowsShowContextSize(t *testing.T) {
+	p := &stubPlatformEngine{n: "test"}
+	agent := &stubListAgent{sessions: []AgentSessionInfo{
+		{ID: "sess-big", Summary: "Big", MessageCount: 2, Size: 3072},
+	}}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	card, err := e.renderListCard("test:user1", 1)
+	if err != nil {
+		t.Fatalf("renderListCard returned error: %v", err)
+	}
+	var rows []string
+	for _, el := range card.Elements {
+		if li, ok := el.(CardListItem); ok {
+			rows = append(rows, li.Text)
+		}
+	}
+	if !strings.Contains(strings.Join(rows, "\n"), "~3KB") {
+		t.Fatalf("card row missing context size, got: %q", rows)
+	}
+}
+
+func TestCustomCommand_WorkdirTypeUsesConfigWorkDir(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "target")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agent := &stubWorkDirAgent{workDir: root}
+	p := &stubPlatformEngine{n: "plain"}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	e.AddCommand("goproj", "Switch to project dir", "", "", target, "config")
+	e.SetCommandType("goproj", "workdir")
+
+	msg := &Message{SessionKey: "test:ch:user1", Content: "/goproj", ReplyCtx: "ctx", UserID: "u1"}
+	e.handleCommand(p, msg, msg.Content)
+
+	if got := agent.GetWorkDir(); got != target {
+		t.Fatalf("agent workdir = %q, want %q", got, target)
+	}
+	if !strings.Contains(strings.Join(p.getSent(), "\n"), target) {
+		t.Fatalf("expected success reply mentioning %q, got %v", target, p.getSent())
+	}
+}
+
+func TestCustomCommand_WorkdirTypeArgOverridesWorkDir(t *testing.T) {
+	root := t.TempDir()
+	cfgTarget := filepath.Join(root, "cfg")
+	argTarget := filepath.Join(root, "arg")
+	for _, d := range []string{cfgTarget, argTarget} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agent := &stubWorkDirAgent{workDir: root}
+	p := &stubPlatformEngine{n: "plain"}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	e.AddCommand("goproj", "Switch to project dir", "", "", cfgTarget, "config")
+	e.SetCommandType("goproj", "workdir")
+
+	msg := &Message{SessionKey: "test:ch:user1", Content: "/goproj " + argTarget, ReplyCtx: "ctx", UserID: "u1"}
+	e.handleCommand(p, msg, msg.Content)
+
+	if got := agent.GetWorkDir(); got != argTarget {
+		t.Fatalf("agent workdir = %q, want arg target %q", got, argTarget)
+	}
+}
+
+func TestCustomCommand_WorkdirTypeMissingTargetShowsUsage(t *testing.T) {
+	root := t.TempDir()
+	agent := &stubWorkDirAgent{workDir: root}
+	p := &stubPlatformEngine{n: "plain"}
+	e := NewEngine("test", agent, []Platform{p}, "", LangEnglish)
+	e.AddCommand("goproj", "Switch to project dir", "", "", "", "config")
+	e.SetCommandType("goproj", "workdir")
+
+	msg := &Message{SessionKey: "test:ch:user1", Content: "/goproj", ReplyCtx: "ctx", UserID: "u1"}
+	e.handleCommand(p, msg, msg.Content)
+
+	if got := strings.Join(p.getSent(), "\n"); !strings.Contains(got, "Usage") && !strings.Contains(got, "work_dir") {
+		t.Fatalf("expected usage error reply, got: %q", got)
+	}
+	// Agent workdir must be unchanged.
+	if got := agent.GetWorkDir(); got != root {
+		t.Fatalf("workdir changed to %q on usage error", got)
+	}
+}
 
 type stubMemoryAgentFull struct {
 	stubAgent
@@ -14832,16 +15055,17 @@ func TestCmdList_RealWorldLegacyDataFullFlow(t *testing.T) {
 			step4Count, p.sent[0])
 	}
 
-	// ── Step 5: verify session name on page 2 ─────────────────
-	// The newest session is at the end of the list; check page 2.
+	// ── Step 5: verify session name ───────────────────────────
+	// Sessions are sorted deterministically by id (descending), so the
+	// newest id ("codex-thread-new-038") is the first row of page 1.
 	p.sent = nil
-	e.cmdList(p, msg, []string{"2"})
+	e.cmdList(p, msg, nil)
 	if len(p.sent) != 1 {
-		t.Fatalf("step5: expected 1 reply for page 2, got %d", len(p.sent))
+		t.Fatalf("step5: expected 1 reply, got %d", len(p.sent))
 	}
 	// The new session should show "我的新会话" (the name from /new), not the message content
 	if !strings.Contains(p.sent[0], "我的新会话") {
-		t.Errorf("step5: /list page 2 should display session name '我的新会话' but it's missing:\n%s", p.sent[0])
+		t.Errorf("step5: /list should display session name '我的新会话' but it's missing:\n%s", p.sent[0])
 	}
 }
 

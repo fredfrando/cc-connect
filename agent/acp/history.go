@@ -147,10 +147,11 @@ func readSessionHistory(path string, limit int) ([]core.HistoryEntry, error) {
 	return all, nil
 }
 
-// sessionTitle returns a display title for a session: the title record's
-// title if present, else the first user text message (same convention as
-// the omp-projects script). Empty when neither exists. Used to fill
-// summary for /ls entries whose session/list metadata carries no title.
+// sessionTitle returns a display title for a session: the LAST title record's
+// title if present, else the last user text message (omp rewrites its title
+// record as the conversation evolves, so "latest" reflects the current
+// topic). Empty when neither exists. Used to fill summary for /ls entries
+// whose session/list metadata carries no title.
 func sessionTitle(root, sessionID string) string {
 	path := findSessionFileRec(root, sessionID)
 	if path == "" {
@@ -168,6 +169,7 @@ func readSessionTitle(path string) string {
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1*1024*1024)
+	var lastTitle, lastUserText string
 	for scanner.Scan() {
 		var rec struct {
 			Type    string `json:"type"`
@@ -185,20 +187,23 @@ func readSessionTitle(path string) string {
 		}
 		if rec.Type == "title" {
 			if t := strings.TrimSpace(rec.Title); t != "" {
-				return truncateForSummary(t)
+				lastTitle = t
 			}
 		}
 		if rec.Type == "message" && rec.Message != nil && rec.Message.Role == "user" {
 			for _, b := range rec.Message.Content {
 				if b.Type == "text" {
 					if t := strings.TrimSpace(b.Text); t != "" {
-						return truncateForSummary(t)
+						lastUserText = t
 					}
 				}
 			}
 		}
 	}
-	return ""
+	if lastTitle != "" {
+		return truncateForSummary(lastTitle)
+	}
+	return truncateForSummary(lastUserText)
 }
 
 // truncateForSummary bounds a session summary to 200 runes so oversized

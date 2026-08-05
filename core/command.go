@@ -18,6 +18,7 @@ type CustomCommand struct {
 	Exec        string // shell command to execute (mutually exclusive with Prompt)
 	WorkDir     string // optional: working directory for exec command
 	RawOutput   bool   // exec: send stdout verbatim instead of the ✅ code-fenced wrapper
+	Type        string // "prompt" (default), "exec", "workdir"
 	Source      string // "config" or "agent" (for display)
 }
 
@@ -54,6 +55,16 @@ func (r *CommandRegistry) SetRawOutput(name string, raw bool) {
 	defer r.mu.Unlock()
 	if c, ok := r.commands[strings.ToLower(name)]; ok {
 		c.RawOutput = raw
+	}
+}
+
+// SetType sets the command type ("prompt", "exec", "workdir") on a
+// registered command.
+func (r *CommandRegistry) SetType(name, typ string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if c, ok := r.commands[strings.ToLower(name)]; ok {
+		c.Type = typ
 	}
 }
 

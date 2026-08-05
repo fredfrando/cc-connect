@@ -441,6 +441,7 @@ type AgentSessionInfo struct {
 	ID           string
 	Summary      string
 	MessageCount int
+	Size         int // estimated context size in bytes (0 when unknown)
 	ModifiedAt   time.Time
 	GitBranch    string
 }

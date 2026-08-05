@@ -626,6 +626,20 @@ level = "info" # debug, info, warn, error
 # exec = "npm run build"
 # work_dir = "/path/to/project"  # Optional: override working directory / 可选：指定工作目录
 
+# Workdir commands - switch the agent's active working directory (like /dir)
+# Workdir 命令 — 切换 Agent 的活动工作目录（等同 /dir）
+#
+# type = "workdir" switches the agent's active work_dir (persisted via project
+# state, same as /dir). Target: the command's first argument, else work_dir.
+# type = "workdir" 切换 Agent 的活动工作目录（与 /dir 相同，持久化到项目状态）。
+# 目标目录：优先使用命令参数，未提供时使用 work_dir 字段。
+
+# [[commands]]
+# name = "goproj"
+# description = "Switch to the project directory / 切换到项目目录"
+# type = "workdir"
+# work_dir = "/path/to/project"
+
 #
 # You can also add/remove commands at runtime via chat:
 # 也可以在聊天中动态添加/删除命令：

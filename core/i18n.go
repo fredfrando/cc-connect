@@ -374,6 +374,8 @@ const (
 	MsgCardTitleVersion          MsgKey = "card_title_version"
 	MsgCardTitleUpgrade          MsgKey = "card_title_upgrade"
 	MsgListItem                  MsgKey = "list_item"
+	MsgListContextSize           MsgKey = "list_context_size"
+	MsgWorkdirUsage              MsgKey = "workdir_usage"
 	MsgListEmptySummary          MsgKey = "list_empty_summary"
 	MsgCronIDLabel               MsgKey = "cron_id_label"
 	MsgCronFailedSuffix          MsgKey = "cron_failed_suffix"
@@ -2613,11 +2615,22 @@ var messages = map[MsgKey]map[Language]string{
 		LangJapanese: "アップグレード", LangSpanish: "Actualización",
 	},
 	MsgListItem: {
-		LangEnglish:            "%s **%d.** %s · **%d** msgs · %s",
-		LangChinese:            "%s **%d.** %s · **%d** 条消息 · %s",
-		LangTraditionalChinese: "%s **%d.** %s · **%d** 則訊息 · %s",
-		LangJapanese:           "%s **%d.** %s · **%d** 件のメッセージ · %s",
-		LangSpanish:            "%s **%d.** %s · **%d** mensajes · %s",
+		LangEnglish:            "%s **%d.** `%s` %s · **%d** msgs · %s",
+		LangChinese:            "%s **%d.** `%s` %s · **%d** 条消息 · %s",
+		LangTraditionalChinese: "%s **%d.** `%s` %s · **%d** 則訊息 · %s",
+		LangJapanese:           "%s **%d.** `%s` %s · **%d** 件のメッセージ · %s",
+		LangSpanish:            "%s **%d.** `%s` %s · **%d** mensajes · %s",
+	},
+	MsgListContextSize: {
+		LangEnglish: "· ~%dKB", LangChinese: "· ~%dKB", LangTraditionalChinese: "· ~%dKB",
+		LangJapanese: "· 約%dKB", LangSpanish: "· ~%dKB",
+	},
+	MsgWorkdirUsage: {
+		LangEnglish:            "Usage: %s <path> (or set work_dir on the command)",
+		LangChinese:            "用法：%s <路径>（或在命令上设置 work_dir）",
+		LangTraditionalChinese: "用法：%s <路徑>（或在命令上設置 work_dir）",
+		LangJapanese:           "使用法：%s <パス>（またはコマンドに work_dir を設定）",
+		LangSpanish:            "Uso: %s <ruta> (o configura work_dir en el comando)",
 	},
 	MsgListEmptySummary: {
 		LangEnglish: "(empty)", LangChinese: "（空）", LangTraditionalChinese: "（空）",

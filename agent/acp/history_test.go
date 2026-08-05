@@ -128,3 +128,44 @@ func TestGetSessionHistoryEmptyID(t *testing.T) {
 		t.Fatalf("expected nil entries for empty id, got %+v", entries)
 	}
 }
+
+func TestReadSessionTitle_LastTitleWins(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	content := "" +
+		`{"type":"title","v":1,"title":"stale title","updatedAt":"2026-08-02T05:35:27.122Z"}` + "\n" +
+		`{"type":"message","id":"m1","message":{"role":"user","content":[{"type":"text","text":"first"}]}}` + "\n" +
+		`{"type":"title","v":1,"title":"current title","updatedAt":"2026-08-02T06:00:00.000Z"}` + "\n"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSessionTitle(path); got != "current title" {
+		t.Fatalf("readSessionTitle = %q, want the LAST title record", got)
+	}
+}
+
+func TestReadSessionTitle_LastUserMessageFallback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	content := "" +
+		`{"type":"message","id":"m1","message":{"role":"user","content":[{"type":"text","text":"first question"}]}}` + "\n" +
+		`{"type":"message","id":"m2","message":{"role":"assistant","content":[{"type":"text","text":"reply"}]}}` + "\n" +
+		`{"type":"message","id":"m3","message":{"role":"user","content":[{"type":"text","text":"latest topic"}]}}` + "\n"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSessionTitle(path); got != "latest topic" {
+		t.Fatalf("readSessionTitle fallback = %q, want the LAST user message", got)
+	}
+}
+
+func TestReadSessionTitle_EmptyWithoutTitleOrUserText(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	content := "" +
+		`{"type":"title","v":1,"title":"","updatedAt":"2026-08-02T05:35:27.122Z"}` + "\n" +
+		`{"type":"message","id":"m2","message":{"role":"assistant","content":[{"type":"text","text":"reply"}]}}` + "\n"
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := readSessionTitle(path); got != "" {
+		t.Fatalf("readSessionTitle = %q, want empty", got)
+	}
+}
