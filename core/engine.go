@@ -5968,6 +5968,14 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 				}
 			}
 
+			// Plain-text question fallback: agents without a structured ask tool
+			// (omp ACP mode) end their turn with a plain-text question. Surface
+			// an explicit waiting-for-reply hint so the user knows the turn is
+			// open and their next message will be read as the answer.
+			if !isSilent && isTrailingQuestion(fullResponse) {
+				e.sendQuestionReplyHint(p, replyCtx, fullResponse)
+			}
+
 			return
 
 		case EventError:
@@ -11634,6 +11642,35 @@ func (e *Engine) sendAskQuestionPrompt(p Platform, replyCtx any, questions []Use
 	}
 	sb.WriteString(fmt.Sprintf("\n%s", e.i18n.T(MsgAskQuestionNote)))
 	e.send(p, replyCtx, sb.String())
+}
+
+// isTrailingQuestion reports whether text ends with a question mark
+// (ASCII or Arabic question mark), ignoring trailing whitespace.
+func isTrailingQuestion(text string) bool {
+	t := strings.TrimRight(text, " \t\r\n")
+	if t == "" {
+		return false
+	}
+	r, _ := utf8.DecodeLastRuneInString(t)
+	switch r {
+	case '?', '؟':
+		return true
+	}
+	return false
+}
+
+// sendQuestionReplyHint renders a "waiting for your reply" card when the
+// agent ended its turn with a plain-text question (omp ACP mode has no
+// structured ask tool), falling back to a plain hint message.
+func (e *Engine) sendQuestionReplyHint(p Platform, replyCtx any, question string) {
+	if supportsCards(p) {
+		cb := NewCard().Title(e.i18n.T(MsgAwaitingReplyTitle), "blue")
+		cb.Markdown("**" + truncateStr(question, 300) + "**")
+		cb.Note(e.i18n.T(MsgAwaitingReplyNote))
+		e.sendWithCard(p, replyCtx, cb.Build())
+		return
+	}
+	e.send(p, replyCtx, e.i18n.T(MsgAwaitingReplyNote))
 }
 
 // waitOutgoing blocks on the per-platform outgoing rate limiter when enabled.

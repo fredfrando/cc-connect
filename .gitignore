@@ -153,3 +153,6 @@ credentials/
 
 .codex
 cc-connect-new
+
+# go test ./core/ regenerates workspace-state fixtures
+core/test_ws_*.json

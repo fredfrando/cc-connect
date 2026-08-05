@@ -1171,6 +1171,78 @@ func TestProcessInteractiveEvents_DoesNotSuppressDifferentFinalText(t *testing.T
 	}
 }
 
+func TestTrailingQuestionHeuristic(t *testing.T) {
+	cases := []struct {
+		text string
+		want bool
+	}{
+		{"Which database should we use?", true},
+		{"Which database should we use؟", true},
+		{"  Are you sure?  ", true},
+		{"?", true},
+		{"Really?", true},
+		{"Do it now.", false},
+		{"Use PostgreSQL.", false},
+		{"", false},
+		{"Ok, got it", false},
+		{"Summary:\n- done\n- next", false},
+	}
+	for _, c := range cases {
+		if got := isTrailingQuestion(c.text); got != c.want {
+			t.Errorf("isTrailingQuestion(%q) = %v, want %v", c.text, got, c.want)
+		}
+	}
+}
+
+func TestProcessInteractiveEvents_QuestionTurnSendsReplyHint(t *testing.T) {
+	p := &stubMediaPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
+	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
+	sessionKey := "test:user1"
+	session := e.sessions.GetOrCreateActive(sessionKey)
+	agentSession := newControllableSession("s1")
+	state := &interactiveState{
+		agentSession: agentSession,
+		platform:     p,
+		replyCtx:     "ctx-1",
+	}
+	e.interactiveStates[sessionKey] = state
+
+	agentSession.events <- Event{Type: EventResult, Content: "Which database should we use?", Done: true}
+	e.processInteractiveEvents(state, session, e.sessions, sessionKey, "m1", time.Now(), nil, nil, nil)
+
+	sent := p.getSent()
+	if len(sent) < 2 {
+		t.Fatalf("sent text = %#v, want question reply followed by a reply hint", sent)
+	}
+	last := sent[len(sent)-1]
+	if !strings.Contains(last, e.i18n.T(MsgAwaitingReplyNote)) {
+		t.Fatalf("last sent = %q, want reply hint containing %q", last, e.i18n.T(MsgAwaitingReplyNote))
+	}
+}
+
+func TestProcessInteractiveEvents_NonQuestionTurnNoReplyHint(t *testing.T) {
+	p := &stubMediaPlatform{stubPlatformEngine: stubPlatformEngine{n: "test"}}
+	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)
+	sessionKey := "test:user1"
+	session := e.sessions.GetOrCreateActive(sessionKey)
+	agentSession := newControllableSession("s1")
+	state := &interactiveState{
+		agentSession: agentSession,
+		platform:     p,
+		replyCtx:     "ctx-1",
+	}
+	e.interactiveStates[sessionKey] = state
+
+	agentSession.events <- Event{Type: EventResult, Content: "Here is the summary.", Done: true}
+	e.processInteractiveEvents(state, session, e.sessions, sessionKey, "m1", time.Now(), nil, nil, nil)
+
+	for _, s := range p.getSent() {
+		if strings.Contains(s, e.i18n.T(MsgAwaitingReplyNote)) {
+			t.Fatalf("sent %q contains reply hint for a non-question turn", s)
+		}
+	}
+}
+
 func TestProcessInteractiveEvents_StripsAgentFooterWhenEnabled(t *testing.T) {
 	p := &stubPlatformEngine{n: "telegram"}
 	e := NewEngine("test", &stubAgent{}, []Platform{p}, "", LangEnglish)

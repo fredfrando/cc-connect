@@ -423,6 +423,8 @@ const (
 	MsgAskQuestionMulti     MsgKey = "ask_question_multi"
 	MsgAskQuestionPrompt    MsgKey = "ask_question_prompt"
 	MsgAskQuestionAnswered  MsgKey = "ask_question_answered"
+	MsgAwaitingReplyTitle   MsgKey = "awaiting_reply_title"
+	MsgAwaitingReplyNote    MsgKey = "awaiting_reply_note"
 
 	MsgCommandsTitle        MsgKey = "commands_title"
 	MsgCommandsEmpty        MsgKey = "commands_empty"
@@ -2760,6 +2762,20 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "已回答",
 		LangJapanese:           "回答済み",
 		LangSpanish:            "Respondido",
+	},
+	MsgAwaitingReplyTitle: {
+		LangEnglish:            "Waiting for Your Reply",
+		LangChinese:            "等待你的回复",
+		LangTraditionalChinese: "等待你的回覆",
+		LangJapanese:           "返信をお待ちしています",
+		LangSpanish:            "Esperando tu respuesta",
+	},
+	MsgAwaitingReplyNote: {
+		LangEnglish:            "💬 The agent is waiting for your reply — type your answer and send.",
+		LangChinese:            "💬 Agent 正在等待你的回复 — 直接输入答案发送。",
+		LangTraditionalChinese: "💬 Agent 正在等待你的回覆 — 直接輸入答案傳送。",
+		LangJapanese:           "💬 エージェントはあなたの返信を待っています — 回答を入力して送信してください。",
+		LangSpanish:            "💬 El agente espera tu respuesta — escribe tu respuesta y envíala.",
 	},
 	MsgCommandsTitle: {
 		LangEnglish:            "🔧 **Custom Commands** (%d)\n\n",
